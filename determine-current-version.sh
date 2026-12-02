@@ -1,27 +1,18 @@
 #!/usr/bin/env -S bash -e
 
-SCRIPTS_DIR="$(readlink -f ${BASH_SOURCE[0]} | xargs dirname)"
+PROJECT=${1:?Missing project}
+REF=${2:-HEAD}
+WORKSPACE=${WORKSPACE:-.}
+cd "$WORKSPACE"
 
-PROJECT=$1
-WORKSPACE=${WORKSPACE:-'.'}
-
-if [ -z "$PROJECT" ]; then
-	echo "ERROR: Project not supplied"
-	exit 1
-fi
-
-if [ "$PROJECT" == "orm" ]; then
-	grep hibernateVersion $WORKSPACE/gradle/version.properties|cut -d'=' -f2
-elif [ "$PROJECT" == "reactive" ]; then
-	# For example, if `version.properties` contains `projectVersion=2.4.5-SNAPSHOT`, it returns `2.4.5-SNAPSHOT`
-	grep projectVersion $WORKSPACE/gradle/version.properties|cut -d'=' -f2
-elif [ "$PROJECT" == "models" ] || [ "$PROJECT" == "accessor" ] || [ "$PROJECT" == "migration-recipes" ]; then
-	cat $WORKSPACE/version.txt
-elif [ -f './gradlew' ]; then
-	# Gradle-based build
-	grep hibernateVersion $WORKSPACE/gradle/version.properties|cut -d'=' -f2
+# Read the selected revision without executing build logic. The clean publisher
+# uses the same lookup to check the release tag and next-development commit.
+if git cat-file -e "$REF:version.txt" 2>/dev/null; then
+  git show "$REF:version.txt"
+elif git cat-file -e "$REF:gradle/version.properties" 2>/dev/null; then
+  git show "$REF:gradle/version.properties" | sed -nE 's/^(hibernateVersion|projectVersion)=//p'
+elif git cat-file -e "$REF:pom.xml" 2>/dev/null; then
+  git show "$REF:pom.xml" | yq -p xml -r '.project.version // .project.parent.version'
 else
-	# Maven-based build
-
-	mvn -f $WORKSPACE/pom.xml org.apache.maven.plugins:maven-help-plugin:evaluate -Dexpression=project.version -q -DforceStdout
+  git show "$REF:gradle.properties" | sed -n 's/^version=//p'
 fi

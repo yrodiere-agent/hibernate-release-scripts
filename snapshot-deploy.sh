@@ -22,9 +22,12 @@ if ! [[ $VERSION =~ ^.+-SNAPSHOT$ ]]; then
 fi
 
 if [ "$PROJECT" == "search" ] || [ "$PROJECT" == "validator" ] || [ "$PROJECT" == "tools" ] || [ "$PROJECT" == "localcache" ] || [[ $PROJECT =~ ^infra-.+ ]]; then
-  ./mvnw -Pci-build -DskipTests=true -DskipITs clean deploy
+  ./mvnw "-Dcentral.snapshots.repo.url=file://${SNAPSHOT_STAGING_DIRECTORY:?Missing snapshot staging directory}" \
+    -Pci-build -DskipTests=true -DskipITs clean deploy
 elif [ "$PROJECT" == "orm" ] || [ "$PROJECT" == "nosql" ] || [ "$PROJECT" == "reactive" ] || [ "$PROJECT" == "models" ] || [ "$PROJECT" == "accessor" ]; then
-  ./gradlew clean publishAllPublicationsToSnapshotsRepository -x test --no-scan --no-daemon --no-build-cache --stacktrace
+  : "${SNAPSHOT_STAGING_DIRECTORY:?Missing snapshot staging directory}"
+  MAVEN_STAGING_DIRECTORY="$SNAPSHOT_STAGING_DIRECTORY" ./gradlew --init-script "$SCRIPTS_DIR/stage-publications.gradle" clean publishAllPublicationsToLocalStagingRepository \
+    -x test --no-scan --no-daemon --no-build-cache --stacktrace
 else
   echo "ERROR: Unknown project name $PROJECT"
   usage

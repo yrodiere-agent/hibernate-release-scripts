@@ -24,9 +24,7 @@ function needs_arg() { if [ -z "$OPTARG" ]; then die "No arg for --$opt option";
 function exec_or_dry_run() {
   "${@}"
 }
-PUSH_CHANGES=true
 DRY_RUN=false
-USE_JRELEASER_RELEASE=false
 NOTES_FILE=""
 
 while getopts 'djh-:' opt; do
@@ -45,13 +43,13 @@ while getopts 'djh-:' opt; do
     exit 0
     ;;
   j)
-    USE_JRELEASER_RELEASE=true
+    # Accepted by the original release.sh entry point. JReleaser is always used.
+    :
     ;;
   d)
     # Dry run
     echo "DRY RUN: will not push/deploy/publish anything."
     DRY_RUN=true
-    PUSH_CHANGES=false
     export JRELEASER_DRY_RUN=true
     function exec_or_dry_run() {
       echo "DRY RUN; would have executed:" "${@}"
@@ -60,7 +58,7 @@ while getopts 'djh-:' opt; do
   notes)
     needs_arg
     NOTES_FILE="$OPTARG"
-    echo "Using external notes-file : $notesFile"
+    echo "Using external notes file: $NOTES_FILE"
     ;;
   \?)
     usage
@@ -151,130 +149,99 @@ function log() {
   echo 1>&2 "$@"
 }
 
-function validateGradlePluginPublication() {
-  if [ "$PROJECT" != "orm" ] && [ "$PROJECT" != "infra-gradle-plugin" ]; then
-    return
-  fi
-
-  if [[ "$RELEASE_VERSION" == *-SNAPSHOT ]]; then
-    log "Skipping Gradle plugin publication validation for snapshot version $RELEASE_VERSION"
-    return
-  fi
-
-  log "Validating Gradle plugin publication for $PROJECT $RELEASE_VERSION..."
-  ./gradlew --no-scan --no-daemon --no-build-cache publishPlugins --validate-only
-}
-
 function determineJReleaserConfigFile() {
-  log "Start determining JReleaser config file..."
-  local CONFIG_FILE=""
-  if [ -f "./jreleaser.yml" ]; then
-    # There is a jreleaser.yml in the project root. Using this configuration:
-    CONFIG_FILE="./jreleaser.yml"
-  else
-    BRANCH_NAME=$BRANCH
-    log "Current branch is: $BRANCH_NAME"
-
-    # Reactive, Models and Accessor are using a different "target" directory, hence, a different JReleaser config:
-    if [ "$PROJECT" == "reactive" ] || [ "$PROJECT" == "models" ] || [ "$PROJECT" == "accessor" ] || [ "$PROJECT" == "migration-recipes" ]; then
-      CONFIG_FILE="$SCRIPTS_DIR/jreleaser/configuration/jreleaser_alternative.yml"
-    elif [ "$PROJECT" == "infra-gradle-plugin" ]; then
-      CONFIG_FILE="$SCRIPTS_DIR/jreleaser/configuration/jreleaser_no_central.yml"
-    else
-      CONFIG_FILE="$SCRIPTS_DIR/jreleaser/configuration/jreleaser.yml"
-    fi
-  fi
-  echo "$CONFIG_FILE"
+  # The publisher uses only the configuration from the release-scripts checkout.
+  case "$PROJECT" in
+    reactive|models|accessor|migration-recipes)
+      echo "$SCRIPTS_DIR/jreleaser/configuration/jreleaser_alternative.yml"
+      ;;
+    infra-gradle-plugin)
+      echo "$SCRIPTS_DIR/jreleaser/configuration/jreleaser_no_central.yml"
+      ;;
+    *)
+      echo "$SCRIPTS_DIR/jreleaser/configuration/jreleaser.yml"
+      ;;
+  esac
 }
 
 function uploadArtifactsToCentralAndPublishToGitHub() {
-	if [ -f "./jreleaser.yml" ] || [ "$USE_JRELEASER_RELEASE" == "true" ]; then
-		# JReleaser-based build
-		source "$SCRIPTS_DIR/jreleaser-setup.sh"
+  # JReleaser-based build
+  source "$SCRIPTS_DIR/jreleaser-setup.sh"
 
-    local CONFIG_FILE=$(determineJReleaserConfigFile)
+  local CONFIG_FILE=$(determineJReleaserConfigFile)
 
-    # We are using "staged deployments" here.
-    # The idea is that we first just upload the bundle do more work and then publish it.
-    # The stages are controlled by the `JRELEASER_MAVENCENTRAL_STAGE` parameter.
-    #
-    # See also: https://jreleaser.org/guide/latest/reference/deploy/maven/maven-central.html#_staged_deployments
+  # We are using "staged deployments" here.
+  # The idea is that we first just upload the bundle do more work and then publish it.
+  # The stages are controlled by the `JRELEASER_MAVENCENTRAL_STAGE` parameter.
+  #
+  # See also: https://jreleaser.org/guide/latest/reference/deploy/maven/maven-central.html#_staged_deployments
 
-    if [ -f "$SCRIPTS_DIR/jreleaser/github-release-note-template/$PROJECT.tpl" ]; then
-      cp "$SCRIPTS_DIR/jreleaser/github-release-note-template/$PROJECT.tpl" "$SCRIPTS_DIR/jreleaser/changelog.tpl"
-    else
-      cp "$SCRIPTS_DIR/jreleaser/github-release-note-template/generic.tpl" "$SCRIPTS_DIR/jreleaser/changelog.tpl"
-    fi
+  if [ -f "$SCRIPTS_DIR/jreleaser/github-release-note-template/$PROJECT.tpl" ]; then
+    cp "$SCRIPTS_DIR/jreleaser/github-release-note-template/$PROJECT.tpl" "$SCRIPTS_DIR/jreleaser/changelog.tpl"
+  else
+    cp "$SCRIPTS_DIR/jreleaser/github-release-note-template/generic.tpl" "$SCRIPTS_DIR/jreleaser/changelog.tpl"
+  fi
 
-    # determine the main body of the release notes..
-    local NOTES_CONTENT=""
-    if [ -n "$NOTES_FILE" -a -f "$NOTES_FILE" ]; then
-      # a notes file was passed to the script - read its contents as the main content
-      NOTES_CONTENT=$(cat "$NOTES_FILE")
-    else
-      # use the generic content
-      NOTES_CONTENT="This release introduces a few minor improvements as well as bug fixes."
-    fi
+  # determine the main body of the release notes..
+  local NOTES_CONTENT=""
+  if [ -n "$NOTES_FILE" -a -f "$NOTES_FILE" ]; then
+    # a notes file was passed to the script - read its contents as the main content
+    NOTES_CONTENT=$(cat "$NOTES_FILE")
+  else
+    # use the generic content
+    NOTES_CONTENT="This release introduces a few minor improvements as well as bug fixes."
+  fi
 
-    # Determine the previous release tag so that JReleaser generates the changelog
-    #  only for the commits between the two tags (instead of all commits from HEAD).
-    local PREVIOUS_TAG_NAME=""
-    if [ -n "$TAG_NAME" ]; then
-      PREVIOUS_TAG_NAME=$(git tag --merged HEAD \
-        | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(\.[A-Za-z][A-Za-z0-9]*)*$' \
-        | sort -V \
-        | awk -v v="$TAG_NAME" '$0 < v' \
-        | tail -n 1)
-    fi
-    if [ -z "$PREVIOUS_TAG_NAME" ]; then
-      log "WARNING: could not determine the previous release tag for $TAG_NAME; the changelog might include all commits from HEAD."
-    else
-      log "Previous release tag determined as: $PREVIOUS_TAG_NAME"
-    fi
+  # Determine the previous release tag so that JReleaser generates the changelog
+  #  only for the commits between the two tags (instead of all commits from HEAD).
+  local PREVIOUS_TAG_NAME=""
+  if [ -n "$TAG_NAME" ]; then
+    PREVIOUS_TAG_NAME=$(git tag --merged HEAD \
+      | grep -E '^[0-9]+\.[0-9]+\.[0-9]+(\.[A-Za-z][A-Za-z0-9]*)*$' \
+      | sort -V \
+      | awk -v v="$TAG_NAME" '$0 < v' \
+      | tail -n 1)
+  fi
+  if [ -z "$PREVIOUS_TAG_NAME" ]; then
+    log "WARNING: could not determine the previous release tag for $TAG_NAME; the changelog might include all commits from HEAD."
+  else
+    log "Previous release tag determined as: $PREVIOUS_TAG_NAME"
+  fi
 
-    # we print the template into a "known" location" so that the
-    # other "main" template can reference it and so that we could use properties in the release notes as well:
-    #
-    # but if the main template does not use the partial, we still pass the content of the notes through -P to JReleaser.
-    echo "$NOTES_CONTENT" > "$SCRIPTS_DIR/jreleaser/notesContent.tpl"
+  # we print the template into a "known" location" so that the
+  # other "main" template can reference it and so that we could use properties in the release notes as well:
+  #
+  # but if the main template does not use the partial, we still pass the content of the notes through -P to JReleaser.
+  echo "$NOTES_CONTENT" > "$SCRIPTS_DIR/jreleaser/notesContent.tpl"
 
-    # Note: we add the "currentBranch" parameter so that the hook to push the changes to the remote is executed
-    #  before JReleaser creates tags and GH releases:
-		JRELEASER_MAVENCENTRAL_STAGE="UPLOAD" "$SCRIPTS_DIR/jreleaser/bin/jreleaser" full-release \
-				-Djreleaser.project.version="$RELEASE_VERSION" \
-				-Djreleaser.project.java.group.id=$($SCRIPTS_DIR/determine-current-project-groupid.sh $PROJECT) \
-				--config-file $CONFIG_FILE \
-				--basedir $(realpath $WORKSPACE) \
-				-PreleaseVersionFamily="$RELEASE_VERSION_FAMILY" -PreleaseVersion="$RELEASE_VERSION"  \
-				-PnotesContent="$NOTES_CONTENT" -PtagName="$TAG_NAME" -PpreviousTagName="$PREVIOUS_TAG_NAME" \
-				-PcurrentBranch="$BRANCH" -PisDryRun="$JRELEASER_DRY_RUN"
-	else
-	  echo "Release cannot complete without a JReleaser configuration."
-	  exit 1
-	fi
+  JRELEASER_MAVENCENTRAL_STAGE="UPLOAD" "$SCRIPTS_DIR/jreleaser/bin/jreleaser" full-release \
+      -Djreleaser.project.version="$RELEASE_VERSION" \
+      "-Djreleaser.project.java.group.id=${RELEASE_GROUP_ID:?Missing project group ID}" \
+      --config-file "$CONFIG_FILE" \
+      --basedir "$(realpath "$WORKSPACE")" \
+      -PreleaseVersionFamily="$RELEASE_VERSION_FAMILY" -PreleaseVersion="$RELEASE_VERSION"  \
+      -PnotesContent="$NOTES_CONTENT" -PtagName="$TAG_NAME" -PpreviousTagName="$PREVIOUS_TAG_NAME"
+
 }
 
 function publishUploadedArtifactsOnCentral() {
-	if [ -f "./jreleaser.yml" ] || [ "$USE_JRELEASER_RELEASE" == "true" ]; then
-    local DEPLOYMENT_ID=$1
-    if [ -z "$DEPLOYMENT_ID" ]; then
-    	echo "ERROR: Deployment ID not supplied"
-    	exit 1
-    fi
-    local CONFIG_FILE=$(determineJReleaserConfigFile)
+  local DEPLOYMENT_ID=$1
+  if [ -z "$DEPLOYMENT_ID" ]; then
+    echo "ERROR: Deployment ID not supplied"
+    exit 1
+  fi
+  local CONFIG_FILE=$(determineJReleaserConfigFile)
 
-    # JReleaser-based build
-		source "$SCRIPTS_DIR/jreleaser-setup.sh"
+  # JReleaser-based build
+  source "$SCRIPTS_DIR/jreleaser-setup.sh"
 
-    # Note that for the deploy (which should just publish the uploaded bundle on Maven Central) action
-    #  we do not need to run the release-success hook, hance we don't need the `currentBranch` parameter here:
-		JRELEASER_MAVENCENTRAL_STAGE="PUBLISH" JRELEASER_DEPLOY_MAVEN_MAVENCENTRAL_DEPLOYMENT_ID="$DEPLOYMENT_ID" \
-		    JRELEASER_SKIP_RELEASE="true" "$SCRIPTS_DIR/jreleaser/bin/jreleaser" deploy \
-				-Djreleaser.project.version="$RELEASE_VERSION" \
-				-Djreleaser.project.java.group.id=$($SCRIPTS_DIR/determine-current-project-groupid.sh $PROJECT) \
-				--config-file $CONFIG_FILE \
-				--basedir $(realpath $WORKSPACE)
-	fi
+  JRELEASER_MAVENCENTRAL_STAGE="PUBLISH" JRELEASER_DEPLOY_MAVEN_MAVENCENTRAL_DEPLOYMENT_ID="$DEPLOYMENT_ID" \
+      JRELEASER_SKIP_RELEASE="true" "$SCRIPTS_DIR/jreleaser/bin/jreleaser" deploy \
+      -Djreleaser.project.version="$RELEASE_VERSION" \
+      "-Djreleaser.project.java.group.id=${RELEASE_GROUP_ID:?Missing project group ID}" \
+      --config-file "$CONFIG_FILE" \
+      --basedir "$(realpath "$WORKSPACE")"
+
 }
 
 function currentDeploymentId() {
@@ -309,40 +276,20 @@ git config --local user.email "ci@hibernate.org"
 
 RELEASE_VERSION_FAMILY=$(echo "$RELEASE_VERSION" | sed -E 's/^([0-9]+\.[0-9]+).*/\1/')
 
-RELEASE_VERSION_BASIS=$(echo "$RELEASE_VERSION" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
-RELEASE_SUFFIX=$(echo "$RELEASE_VERSION" | sed -E 's/^[0-9]+\.[0-9]+\.[0-9]+(.*)/\1/')
-STRIPPED_SUFFIX_FOR_TAG=""
-if [ "$PROJECT" == "orm" ] || [ "$PROJECT" == "nosql" ] || [ "$PROJECT" == "reactive" ]; then
-  STRIPPED_SUFFIX_FOR_TAG=".Final"
-fi
-if [ -n "$STRIPPED_SUFFIX_FOR_TAG" ] && [ "$RELEASE_SUFFIX" == "$STRIPPED_SUFFIX_FOR_TAG" ]; then
-  TAG_NAME=$RELEASE_VERSION_BASIS
-else
-  TAG_NAME=$RELEASE_VERSION
-fi
+source "$SCRIPTS_DIR/utils.sh"
+TAG_NAME=$(release_tag "$PROJECT" "$RELEASE_VERSION")
 
-validateGradlePluginPublication
+# This must be the first external write. A concurrent branch update or a tag
+# collision must stop the release before docs, Central or GitHub publication.
+"$SCRIPTS_DIR/push-prepared-release.sh" "$BRANCH" "$TAG_NAME" "${RELEASE_BASE_SHA:?Missing selected project commit}" "$DRY_RUN"
 
 exec_or_dry_run bash -xe "$SCRIPTS_DIR/upload-documentation.sh" "$PROJECT" "$RELEASE_VERSION" "$RELEASE_VERSION_FAMILY"
-
-# Create the release tag on the current commit, then prepare the next development version,
-# so that everything can be pushed in a single operation by the JReleaser hook.
-# JReleaser's skipTag is set because it cannot reliably tag a commit other than the branch tip
-# (see https://github.com/jreleaser/jreleaser/issues/1692).
-exec_or_dry_run git tag -a -m "Release $RELEASE_VERSION" "$TAG_NAME"
-exec_or_dry_run bash -xe "$SCRIPTS_DIR/update-version.sh" -m "[Jenkins release job] Preparing next development iteration" "$PROJECT" "$DEVELOPMENT_VERSION"
 
 uploadArtifactsToCentralAndPublishToGitHub
 DEPLOYMENT_ID=$(currentDeploymentId)
 
-# After the push, the working tree has the SNAPSHOT version.
-# Reset to the release tag so that Gradle plugin publishing sees the release version.
-exec_or_dry_run git checkout "$TAG_NAME"
-exec_or_dry_run bash -xe "$SCRIPTS_DIR/deploy-gradle-plugin.sh" "$PROJECT"
-exec_or_dry_run git checkout "$BRANCH"
-
 if [ $REQUIRES_PUBLISHING_TO_MAVEN_CENTRAL -eq 1 ]; then
-  exec_or_dry_run publishUploadedArtifactsOnCentral "$DEPLOYMENT_ID"
+  if [[ "$DRY_RUN" == false ]]; then publishUploadedArtifactsOnCentral "$DEPLOYMENT_ID"; fi
 fi
 
 popd

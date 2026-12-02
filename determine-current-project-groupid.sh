@@ -10,6 +10,13 @@ if [ -z "$PROJECT" ]; then
 	exit 1
 fi
 
+case "$PROJECT" in
+  infra-extensions|infra-theme) echo org.hibernate.infra; exit 0 ;;
+  infra-develocity) echo org.hibernate.infra.develocity; exit 0 ;;
+  hcann) echo org.hibernate.common; exit 0 ;;
+  localcache) echo org.hibernate.local-cache; exit 0 ;;
+esac
+
 if [ "$PROJECT" == "orm" ]; then
   BRANCH_NAME=$(git symbolic-ref -q HEAD)
   BRANCH_NAME=${BRANCH_NAME##refs/heads/}

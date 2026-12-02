@@ -86,7 +86,7 @@ fi
 
 if [ ! -v DOCUMENTATION_DIRECTORY ]; then
   echo "No documentation was found for the $PROJECT in any of the expected locations."
-  if [ REQUIRES_DOCUMENTATION -eq 1 ]; then
+  if [ "$REQUIRES_DOCUMENTATION" -eq 1 ]; then
     echo "Project $PROJECT requires documentation to be published. Failing the build..."
     exit 1
   fi

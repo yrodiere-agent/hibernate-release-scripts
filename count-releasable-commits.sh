@@ -38,7 +38,8 @@ else
 fi
 
 
-LAST_RELEASE_COMMIT=$(git log --max-count=1 --author=Hibernate-CI --format='%H')
+# Recognize both the historical Jenkins identity and the Actions release identity.
+LAST_RELEASE_COMMIT=$(git log --max-count=1 --author=Hibernate-CI --author="Hibernate CI <ci@hibernate.org>" --format='%H')
 log "Last release-related commit: ${LAST_RELEASE_COMMIT}."
 if [ -z "$LAST_RELEASE_COMMIT" ]
 then
