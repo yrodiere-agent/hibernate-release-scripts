@@ -16,11 +16,14 @@ if [ -z "$JIRA_VERSION" ]; then
 	exit 1
 fi
 
-JSON_RESPONSE=$(curl --retry 5 --fail --retry-all-errors -sL "https://hibernate.atlassian.net/rest/api/2/project/${JIRA_KEY}/version?status=unreleased")
-JIRA_VERSION_ID=$(echo "$JSON_RESPONSE" | sed -E "s/^.+,\"id\":\"([0-9]+)\",\"name\":\"${JIRA_VERSION//./\.}\".*/\1/")
-
-if [ -z "$JIRA_VERSION_ID" ]; then
-	echo "ERROR: Jira version id not found"
-	exit 1
+# Use the full version list so a match cannot be hidden on a later page.
+JSON_RESPONSE=$(curl --retry 5 --fail --retry-all-errors -sSL "https://hibernate.atlassian.net/rest/api/2/project/${JIRA_KEY}/versions")
+if ! JIRA_VERSION_ID=$(jq -er --arg version "$JIRA_VERSION" '
+  [.[] | select(.name == $version and .released == false and .archived == false)
+    | .id | strings | select(test("^[0-9]+$"))]
+  | select(length == 1) | .[0]
+' <<< "$JSON_RESPONSE"); then
+  echo "ERROR: Expected one unreleased Jira version named $JIRA_VERSION in $JIRA_KEY" >&2
+  exit 1
 fi
-echo $JIRA_VERSION_ID
+printf '%s\n' "$JIRA_VERSION_ID"
