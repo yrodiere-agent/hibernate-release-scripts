@@ -98,7 +98,7 @@ if [ "$PROJECT" == reactive ] && [ -d tooling/jbang ]; then
   fi
 fi
 
-"$SCRIPTS_DIR/update-version.sh" -m "[Jenkins release job] Preparing release $RELEASE_VERSION" $PROJECT $RELEASE_VERSION $INHERITED_VERSION
+"$SCRIPTS_DIR/update-version.sh" -m "[Release] Preparing release $RELEASE_VERSION" $PROJECT $RELEASE_VERSION $INHERITED_VERSION
 
 if [ "$PROJECT" == hcann ]; then
   # Commons Annotations has a mavenJava publication but no releasePrepare task.
