@@ -1,0 +1,17 @@
+name: Scheduled release receipt pilot
+run-name: 'Scheduled ${{ github.event.deployment.payload.operation }} for ${{ github.event.deployment.payload.branch }}'
+on: deployment
+permissions: {}
+jobs:
+  receipt:
+    if: github.event.deployment.task == 'scheduled-release-receipt-pilot' && github.event.deployment.environment == 'release-receipt-pilot'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Link to central publishing
+        env:
+          OPERATION: ${{ github.event.deployment.payload.operation }}
+          BRANCH: ${{ github.event.deployment.payload.branch }}
+          CENTRAL_RUN_URL: ${{ github.event.deployment.payload.central_run_url }}
+        run: |
+          [[ "$CENTRAL_RUN_URL" =~ ^https://github\.com/yrodiere-agent/\.github/actions/runs/[0-9]+$ ]]
+          printf 'Scheduled %s for `%s`.\n\n[Follow the central run](%s)\n' "$OPERATION" "$BRANCH" "$CENTRAL_RUN_URL" >> "$GITHUB_STEP_SUMMARY"
