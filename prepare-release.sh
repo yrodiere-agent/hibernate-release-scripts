@@ -5,11 +5,9 @@ BRANCH="$BRANCH_NAME"
 
 while getopts 'djv:b:' opt; do
   case "$opt" in
-  d)
-    DRY_RUN=true
-    ;;
-  j)
-    USE_JRELEASER_RELEASE=true
+  d|j)
+    # Legacy flags accepted by existing callers. Preparation only stages artifacts.
+    :
     ;;
   b)
     BRANCH="$OPTARG"
@@ -77,7 +75,6 @@ fi
 # we fetch the tags so that JReleaser can find the "previous" one
 git fetch --tags
 
-"$SCRIPTS_DIR/validate-credentials.sh" $PROJECT
 if [ -f "$WORKSPACE/README.md" ]; then
   "$SCRIPTS_DIR/update-readme.sh" $PROJECT $RELEASE_VERSION "$WORKSPACE/README.md"
 fi
@@ -98,9 +95,6 @@ if [ "$PROJECT" == hcann ]; then
   MAVEN_STAGING_DIRECTORY="$PWD/target/staging-deploy/maven" ./gradlew --init-script "$SCRIPTS_DIR/stage-publications.gradle" \
     clean publishMavenJavaPublicationToLocalStagingRepository --no-daemon --no-build-cache
 elif [ -f "./gradlew" ]; then
-	RELEASE_VERSION_BASIS=$(echo "$RELEASE_VERSION" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
-	RELEASE_VERSION_FAMILY=$(echo "$RELEASE_VERSION" | sed -E 's/^([0-9]+\.[0-9]+).*/\1/')
-
 	./gradlew clean releasePrepare -x test --no-scan --no-daemon --no-build-cache
 else
   	if [ "$PROJECT" == "ogm" ]; then
